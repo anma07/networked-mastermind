@@ -86,9 +86,7 @@ void display_game_board(
          attempt_number < MAX_ATTEMPTS;
          attempt_number++) {
         if (attempt_number < number_of_attempts) {
-            printf("%-8s %s\n",
-                   guesses[attempt_number],
-                   feedbacks[attempt_number]);
+            printf("%-8s %s\n", guesses[attempt_number], feedbacks[attempt_number]);
         } else {
             printf("%-8s %s\n", "*****", "*****");
         }
@@ -144,7 +142,6 @@ int play_mastermind(void) {
 
             while ((character = getchar()) != '\n' &&
                    character != EOF) {
-                /* Discard the remaining input. */
             }
 
             printf("Invalid input. Enter exactly 5 digits.\n\n");
@@ -163,50 +160,24 @@ int play_mastermind(void) {
 
         strcpy(guesses[number_of_attempts], player_input);
 
-        calculate_feedback(
-            secret_code,
-            guesses[number_of_attempts],
-            feedbacks[number_of_attempts]
-        );
+        calculate_feedback(secret_code, guesses[number_of_attempts], feedbacks[number_of_attempts]);
 
         printf("Feedback: %s\n", feedbacks[number_of_attempts]);
 
         number_of_attempts++;
 
         if (strcmp(guesses[number_of_attempts - 1], secret_code) == 0) {
-            display_game_board(
-                guesses,
-                feedbacks,
-                number_of_attempts,
-                1,
-                secret_code
-            );
+            display_game_board(guesses, feedbacks, number_of_attempts, 1, secret_code);
 
-            printf("Congratulations! You cracked the code in %d attempt%s!\n",
-                   number_of_attempts,
-                   number_of_attempts == 1 ? "" : "s");
-
+            printf("Congratulations! You cracked the code in %d attempt%s!\n", number_of_attempts,number_of_attempts == 1 ? "" : "s");
             return 1;
         }
 
-        display_game_board(
-            guesses,
-            feedbacks,
-            number_of_attempts,
-            0,
-            secret_code
-        );
+        display_game_board(guesses, feedbacks, number_of_attempts, 0, secret_code);
     }
 
     printf("Game over! You ran out of attempts.\n");
 
-    display_game_board(
-        guesses,
-        feedbacks,
-        number_of_attempts,
-        1,
-        secret_code
-    );
-
+    display_game_board(guesses, feedbacks, number_of_attempts, 1, secret_code);
     return 0;
 }
