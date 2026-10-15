@@ -217,6 +217,8 @@ int run_discovery(const char player_name[], int tcp_port)
             if (bytes_received > 0) {
                 incoming_packet[bytes_received] = '\0';
 
+                printf("[DEBUG] Received packet: %s\n", incoming_packet);
+
                 char packet_magic[16];
                 char received_name[PLAYER_NAME_LENGTH];
                 int received_tcp_port;

@@ -17,6 +17,10 @@ typedef struct {
     long last_seen;
 } Player;
 
-int run_discovery(const char player_name[], int tcp_port);
+int run_discovery(
+    const char player_name[],
+    int tcp_port,
+    int listening_socket
+);
 
 #endif
