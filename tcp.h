@@ -20,4 +20,6 @@ int challenge_player(
     size_t name_capacity
 );
 
+int play_mastermind_session(int connection_socket, int is_codebreaker);
+
 #endif

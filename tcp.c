@@ -1,4 +1,5 @@
 #include "tcp.h"
+#include "mastermind.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -165,9 +166,6 @@ int accept_challenge_request(
         return -1;
     }
 
-    /*
-     * Expected format: CHALLENGE|player_name
-     */
     const char prefix[] = "CHALLENGE|";
 
     if (strncmp(request, prefix, sizeof(prefix) - 1) != 0) {
@@ -307,4 +305,152 @@ int challenge_player(
     printf("Challenge accepted! TCP connection established.\n");
 
     return connection_socket;
+}
+
+int play_mastermind_session(int connection_socket, int is_codebreaker) {
+    char message[128];
+
+    if (is_codebreaker) {
+        if (receive_line(connection_socket, message, sizeof(message)) == -1 ||
+            strcmp(message, "READY") != 0) {
+            fprintf(stderr, "Failed to start the game.\n");
+            return -1;
+        }
+
+        printf("\nMASTERMIND: You are guessing the secret code.\n");
+        printf("Enter exactly %d digits per guess.\n", CODE_LENGTH);
+        printf("Feedback: x = correct position, "
+               "o = correct digit, wrong position, "
+               "- = digit absent.\n\n");
+
+        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+            char feedback[CODE_LENGTH + 1];
+            char state[16];
+            char input[128];
+
+            printf("Attempt %d/%d - Enter your guess: ",
+                   attempt + 1, MAX_ATTEMPTS);
+            fflush(stdout);
+
+            if (fgets(input, sizeof(input), stdin) == NULL) {
+                return -1;
+            }
+
+            input[strcspn(input, "\r\n")] = '\0';
+
+            if (!is_valid_guess(input)) {
+                printf("Invalid guess. Enter exactly %d digits (0-9).\n",
+                       CODE_LENGTH);
+                attempt--;
+                continue;
+            }
+
+            snprintf(message, sizeof(message), "GUESS|%.*s\n", CODE_LENGTH, input);
+
+            if (send_all(connection_socket, message) == -1 ||
+                receive_line(connection_socket, message, sizeof(message)) == -1) {
+                fprintf(stderr, "Connection lost during the game.\n");
+                return -1;
+            }
+
+            if (sscanf(message, "FEEDBACK|%5[^|]|%15s",
+                       feedback, state) != 2 ||
+                strlen(feedback) != CODE_LENGTH) {
+                fprintf(stderr, "Invalid response from opponent.\n");
+                return -1;
+            }
+
+            printf("Feedback: %s\n", feedback);
+
+            if (strcmp(state, "WIN") == 0) {
+                printf("Congratulations! You cracked the code!\n");
+                break;
+            }
+
+            if (strcmp(state, "LOSE") == 0) {
+                printf("No attempts left. You did not crack the code.\n");
+                break;
+            }
+        }
+    } else {
+        char secret_code[CODE_LENGTH + 1];
+        char input[128];
+
+        printf("\nMASTERMIND: Choose a secret code for your opponent.\n");
+
+        do {
+            printf("Enter exactly %d digits (0-9): ", CODE_LENGTH);
+            fflush(stdout);
+
+            if (fgets(input, sizeof(input), stdin) == NULL) {
+                return -1;
+            }
+
+            input[strcspn(input, "\r\n")] = '\0';
+
+            if (!is_valid_guess(input)) {
+                printf("Invalid code. Try again.\n");
+            }
+        } while (!is_valid_guess(input));
+
+        strcpy(secret_code, input);
+
+        if (send_all(connection_socket, "READY\n") == -1) {
+            return -1;
+        }
+
+        printf("Secret code set. Waiting for guesses...\n");
+
+        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+            char guess[CODE_LENGTH + 1];
+            char feedback[CODE_LENGTH + 1];
+            char state[16];
+            char extra;
+
+            if (receive_line(connection_socket, message, sizeof(message)) == -1) {
+                fprintf(stderr, "Connection lost during the game.\n");
+                return -1;
+            }
+
+            if (sscanf(message, "GUESS|%5[0-9]%c", guess, &extra) != 1 ||
+                !is_valid_guess(guess)) {
+                fprintf(stderr, "Invalid guess received.\n");
+                return -1;
+            }
+
+            calculate_feedback(secret_code, guess, feedback);
+
+            if (strcmp(guess, secret_code) == 0) {
+                strcpy(state, "WIN");
+            } else if (attempt == MAX_ATTEMPTS - 1) {
+                strcpy(state, "LOSE");
+            } else {
+                strcpy(state, "CONTINUE");
+            }
+
+            printf("Opponent guessed %s. Feedback: %s\n", guess, feedback);
+
+            snprintf(message, sizeof(message),
+                     "FEEDBACK|%s|%s\n", feedback, state);
+
+            if (send_all(connection_socket, message) == -1) {
+                fprintf(stderr, "Failed to send feedback.\n");
+                return -1;
+            }
+
+            if (strcmp(state, "WIN") == 0) {
+                printf("Your opponent cracked the code!\n");
+                break;
+            }
+
+            if (strcmp(state, "LOSE") == 0) {
+                printf("Your opponent ran out of attempts. "
+                       "Secret code: %s\n", secret_code);
+                break;
+            }
+        }
+    }
+
+    printf("Game session ended.\n");
+    return 0;
 }

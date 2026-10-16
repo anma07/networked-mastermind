@@ -1,4 +1,5 @@
 #include "discovery.h"
+#include "mastermind.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -344,10 +345,14 @@ int run_discovery(const char player_name[], int tcp_port, int listening_socket) 
                         );
 
                         if (connection_socket != -1) {
-                            printf("Connected to %s.\n",
-                            players[player_index].name);
+                            printf("Challenge accepted from %s.\n", opponent_name);
+
+                            play_mastermind_session(connection_socket, 1);
 
                             close(connection_socket);
+                            printf("Returning to discovery.\n");
+                            printf("> ");
+                            fflush(stdout);
                         }
                     }
                 }
@@ -373,7 +378,9 @@ int run_discovery(const char player_name[], int tcp_port, int listening_socket) 
 
             if (connection_socket != -1) {
                 printf("Challenge accepted from %s.\n", challenger_name);
+                play_mastermind_session(connection_socket, 0);
                 close(connection_socket);
+                printf("Returning to discovery.\n");
                 printf("> ");
                 fflush(stdout);
             }
