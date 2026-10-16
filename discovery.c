@@ -1,4 +1,3 @@
-
 #include "discovery.h"
 
 #include <arpa/inet.h>
@@ -10,6 +9,7 @@
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
+#include "tcp.h"
 
 #define DISCOVERY_MAGIC "MM01"
 #define PACKET_SIZE 128
@@ -38,12 +38,9 @@ static int find_player(
 
 static void display_players(
     const Player players[],
-    int number_of_players)
-{
-    printf("\033[2J\033[H");
-    printf("========================================\n");
+    int number_of_players) {
+    // printf("\033[2J\033[H");
     printf("          MASTERMIND DISCOVERY\n");
-    printf("========================================\n\n");
 
     printf("%-5s %-20s %-16s %-7s %s\n",
            "ID", "Name", "IP Address", "Port", "Last Seen");
@@ -68,14 +65,13 @@ static void display_players(
     }
 
     printf("\nCommands:\n");
-    printf("  challenge <ID>  Challenge a player (TCP comes next)\n");
+    printf("  challenge <ID>  Challenge a player over TCP\n");
     printf("  quit            Exit discovery\n");
     printf("\n> ");
     fflush(stdout);
 }
 
-int run_discovery(const char player_name[], int tcp_port)
-{
+int run_discovery(const char player_name[], int tcp_port, int listening_socket) {
     int discovery_socket;
     int enable_broadcast = 1;
     int enable_address_reuse = 1;
@@ -173,7 +169,7 @@ int run_discovery(const char player_name[], int tcp_port)
             last_broadcast_time = current_time;
         }
 
-        struct pollfd monitored_descriptors[2] = {
+        struct pollfd monitored_descriptors[3] = {
             {
                 .fd = discovery_socket,
                 .events = POLLIN
@@ -181,12 +177,16 @@ int run_discovery(const char player_name[], int tcp_port)
             {
                 .fd = STDIN_FILENO,
                 .events = POLLIN
+            },
+            {
+                .fd = listening_socket,
+                .events = POLLIN
             }
         };
 
         int ready_descriptors = poll(
             monitored_descriptors,
-            2,
+            3,
             POLL_TIMEOUT_MS
         );
 
@@ -216,8 +216,6 @@ int run_discovery(const char player_name[], int tcp_port)
 
             if (bytes_received > 0) {
                 incoming_packet[bytes_received] = '\0';
-
-                printf("[DEBUG] Received packet: %s\n", incoming_packet);
 
                 char packet_magic[16];
                 char received_name[PLAYER_NAME_LENGTH];
@@ -262,6 +260,8 @@ int run_discovery(const char player_name[], int tcp_port)
                         received_tcp_port
                     );
 
+                    int new_player = (existing_player == -1);
+
                     if (existing_player == -1) {
                         if (number_of_players >= MAX_PLAYERS) {
                             continue;
@@ -288,7 +288,9 @@ int run_discovery(const char player_name[], int tcp_port)
                     players[existing_player].last_seen =
                         (long)time(NULL);
 
-                    display_players(players, number_of_players);
+                    if (new_player) {
+                        display_players(players, number_of_players);
+                    }
                 }
             }
         }
@@ -306,11 +308,72 @@ int run_discovery(const char player_name[], int tcp_port)
             if (strcmp(command, "quit") == 0) {
                 user_wants_to_quit = 1;
             } else if (strncmp(command, "challenge ", 10) == 0) {
-                printf("TCP challenge will be implemented next.\n");
+                char *end_of_id;
+                long player_id = strtol(command + 10, &end_of_id, 10);
+
+                while (*end_of_id == ' ' || *end_of_id == '\t') {
+                    end_of_id++;
+                }
+
+                if (end_of_id == command + 10 ||
+                    *end_of_id != '\0' ||
+                    player_id < 1 ||
+                    player_id > 2147483647L) {
+                    printf("Invalid player ID.\n");
+                } else {
+                    int player_index = -1;
+
+                    for (int i = 0; i < number_of_players; i++) {
+                        if (players[i].id == (int)player_id) {
+                            player_index = i;
+                            break;
+                        }
+                    }
+
+                    if (player_index == -1) {
+                        printf("Player not found.\n");
+                    } else {
+                        char opponent_name[PLAYER_NAME_LENGTH];
+
+                        int connection_socket = challenge_player(
+                            players[player_index].ip_address,
+                            players[player_index].tcp_port,
+                            player_name,
+                            opponent_name,
+                            sizeof(opponent_name)
+                        );
+
+                        if (connection_socket != -1) {
+                            printf("Connected to %s.\n",
+                            players[player_index].name);
+
+                            close(connection_socket);
+                        }
+                    }
+                }
+
                 printf("> ");
                 fflush(stdout);
             } else {
                 printf("Unknown command. Try 'quit' or 'challenge <ID>'.\n");
+                printf("> ");
+                fflush(stdout);
+            }
+        }
+
+        if (monitored_descriptors[2].revents & POLLIN) {
+            char challenger_name[PLAYER_NAME_LENGTH];
+
+            int connection_socket = accept_challenge_request(
+                listening_socket,
+                player_name,
+                challenger_name,
+                sizeof(challenger_name)
+            );
+
+            if (connection_socket != -1) {
+                printf("Challenge accepted from %s.\n", challenger_name);
+                close(connection_socket);
                 printf("> ");
                 fflush(stdout);
             }
@@ -332,7 +395,7 @@ int run_discovery(const char player_name[], int tcp_port)
 
                 number_of_players--;
 
-                display_players(players, number_of_players);
+                // display_players(players, number_of_players);
             } else {
                 player_index++;
             }
