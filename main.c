@@ -7,7 +7,16 @@
 #include <string.h>
 #include <unistd.h>
 
-int main(void) {
+int main(int argc, char *argv[]) {
+    int cost_cutting = 0;
+
+    if (argc == 2 && strcmp(argv[1], "--cost-cutting") == 0) {
+        cost_cutting = 1;
+    } else if (argc > 1) {
+        fprintf(stderr, "Usage: %s [--cost-cutting]\n", argv[0]);
+        return 1;
+    }
+
     char player_name[PLAYER_NAME_LENGTH];
     char port_input[32];
 
@@ -20,13 +29,13 @@ int main(void) {
 
     player_name[strcspn(player_name, "\n")] = '\0';
 
-    if (player_name[0] == '\0' ||
-        strchr(player_name, '|') != NULL) {
+    if (player_name[0] == '\0' || strchr(player_name, '|') != NULL) {
         fprintf(stderr, "Name cannot be empty or contain '|'.\n");
         return 1;
     }
 
-    printf("Enter your TCP listening port (e.g. 8080): ");
+    printf("Enter your %s listening port (e.g. 8080): ",
+           cost_cutting ? "UDP" : "TCP");
 
     if (fgets(port_input, sizeof(port_input), stdin) == NULL) {
         fprintf(stderr, "Could not read port.\n");
@@ -34,36 +43,35 @@ int main(void) {
     }
 
     char *end_of_input;
-    long tcp_port = strtol(port_input, &end_of_input, 10);
+    long port = strtol(port_input, &end_of_input, 10);
 
-    while (*end_of_input == ' ' ||
-           *end_of_input == '\t' ||
-           *end_of_input == '\n' ||
-           *end_of_input == '\r') {
+    while (*end_of_input == ' ' || *end_of_input == '\t' ||
+           *end_of_input == '\n' || *end_of_input == '\r') {
         end_of_input++;
     }
 
-    if (end_of_input == port_input ||
-        *end_of_input != '\0' ||
-        tcp_port < 1 ||
-        tcp_port > 65535) {
+    if (end_of_input == port_input || *end_of_input != '\0' ||
+        port < 1 || port > 65535) {
         fprintf(stderr, "Invalid port number.\n");
         return 1;
     }
 
-    int listening_socket = create_tcp_listener((int)tcp_port);
+    int listening_socket = -1;
 
-    if (listening_socket == -1) {
-        return 1;
+    if (!cost_cutting) {
+        listening_socket = create_tcp_listener((int)port);
+
+        if (listening_socket == -1) {
+            return 1;
+        }
     }
 
     int result = run_discovery(
-        player_name,
-        (int)tcp_port,
-        listening_socket
-    );
+        player_name, (int)port, listening_socket, cost_cutting);
 
-    close(listening_socket);
+    if (listening_socket != -1) {
+        close(listening_socket);
+    }
 
     return result;
 }
