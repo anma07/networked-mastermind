@@ -3,7 +3,6 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
-#include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,14 +11,15 @@
 
 #define CHALLENGE_MESSAGE_LENGTH 128
 
-static int send_all(int connection_socket, const char message[])
+
+static int send_all(int socket_fd, const char message[])
 {
     size_t total_sent = 0;
     size_t message_length = strlen(message);
 
     while (total_sent < message_length) {
         ssize_t bytes_sent = send(
-            connection_socket,
+            socket_fd,
             message + total_sent,
             message_length - total_sent,
             0
@@ -43,8 +43,9 @@ static int send_all(int connection_socket, const char message[])
     return 0;
 }
 
+
 static int receive_line(
-    int connection_socket,
+    int socket_fd,
     char message[],
     size_t message_capacity)
 {
@@ -55,11 +56,11 @@ static int receive_line(
     }
 
     while (message_length < message_capacity - 1) {
-        char received_character;
+        char character;
 
         ssize_t bytes_received = recv(
-            connection_socket,
-            &received_character,
+            socket_fd,
+            &character,
             1,
             0
         );
@@ -76,21 +77,20 @@ static int receive_line(
             return -1;
         }
 
-        if (received_character == '\n') {
+        if (character == '\n') {
             message[message_length] = '\0';
             return 0;
         }
 
-        if (received_character == '\r') {
-            continue;
+        if (character != '\r') {
+            message[message_length++] = character;
         }
-
-        message[message_length++] = received_character;
     }
 
     message[message_length] = '\0';
     return -1;
 }
+
 
 int create_tcp_listener(int tcp_port)
 {
@@ -122,6 +122,7 @@ int create_tcp_listener(int tcp_port)
             listening_socket,
             (struct sockaddr *)&local_address,
             sizeof(local_address)) == -1) {
+
         perror("TCP bind");
         close(listening_socket);
         return -1;
@@ -136,51 +137,169 @@ int create_tcp_listener(int tcp_port)
     return listening_socket;
 }
 
-int accept_challenge_request(
-    int listening_socket,
-    const char player_name[],
-    char challenger_name[],
-    size_t name_capacity)
-{
-    struct sockaddr_in challenger_address;
-    socklen_t address_length = sizeof(challenger_address);
 
-    int connection_socket = accept(
-        listening_socket,
-        (struct sockaddr *)&challenger_address,
-        &address_length
+int create_udp_socket(int udp_port)
+{
+    int socket_fd;
+    int reuse_address = 1;
+
+    struct sockaddr_in local_address = {0};
+
+    socket_fd = socket(AF_INET, SOCK_DGRAM, 0);
+
+    if (socket_fd == -1) {
+        perror("UDP socket");
+        return -1;
+    }
+
+    if (setsockopt(
+            socket_fd,
+            SOL_SOCKET,
+            SO_REUSEADDR,
+            &reuse_address,
+            sizeof(reuse_address)) == -1) {
+
+        perror("UDP SO_REUSEADDR");
+        close(socket_fd);
+        return -1;
+    }
+
+    local_address.sin_family = AF_INET;
+    local_address.sin_addr.s_addr = htonl(INADDR_ANY);
+    local_address.sin_port = htons((unsigned short)udp_port);
+
+    if (bind(
+            socket_fd,
+            (struct sockaddr *)&local_address,
+            sizeof(local_address)) == -1) {
+
+        perror("UDP bind");
+        close(socket_fd);
+        return -1;
+    }
+
+    return socket_fd;
+}
+
+
+static int send_udp_message(
+    int socket_fd,
+    const struct sockaddr_in *peer,
+    const char message[])
+{
+    ssize_t sent = sendto(
+        socket_fd,
+        message,
+        strlen(message),
+        0,
+        (const struct sockaddr *)peer,
+        sizeof(*peer)
     );
 
-    if (connection_socket == -1) {
-        if (errno != EINTR) {
-            perror("TCP accept");
+    return sent == (ssize_t)strlen(message) ? 0 : -1;
+}
+
+
+static int receive_udp_message(
+    int socket_fd,
+    char message[],
+    size_t message_capacity,
+    struct sockaddr_in *sender)
+{
+    socklen_t sender_length = sizeof(*sender);
+
+    ssize_t received = recvfrom(
+        socket_fd,
+        message,
+        message_capacity - 1,
+        0,
+        (struct sockaddr *)sender,
+        &sender_length
+    );
+
+    if (received < 0) {
+        if (errno == EINTR) {
+            return -1;
         }
 
         return -1;
     }
 
+    message[received] = '\0';
+    return 0;
+}
+
+
+int accept_challenge_request(
+    int listening_socket,
+    const char player_name[],
+    char challenger_name[],
+    size_t name_capacity,
+    int use_udp,
+    GameConnection *connection)
+{
     char request[CHALLENGE_MESSAGE_LENGTH];
 
-    if (receive_line(connection_socket, request, sizeof(request)) == -1) {
-        close(connection_socket);
-        return -1;
+    struct sockaddr_in challenger_address = {0};
+
+    if (use_udp) {
+        if (receive_udp_message(
+                listening_socket,
+                request,
+                sizeof(request),
+                &challenger_address) == -1) {
+
+            return -1;
+        }
+    } else {
+        int connection_socket = accept(
+            listening_socket,
+            (struct sockaddr *)&challenger_address,
+            &(socklen_t){sizeof(challenger_address)}
+        );
+
+        if (connection_socket == -1) {
+            if (errno != EINTR) {
+                perror("TCP accept");
+            }
+
+            return -1;
+        }
+
+        if (receive_line(
+                connection_socket,
+                request,
+                sizeof(request)) == -1) {
+
+            close(connection_socket);
+            return -1;
+        }
+
+        connection->socket_fd = connection_socket;
     }
 
     const char prefix[] = "CHALLENGE|";
 
-    if (strncmp(request, prefix, sizeof(prefix) - 1) != 0) {
-        send_all(connection_socket, "REJECT\n");
-        close(connection_socket);
+    if (strncmp(request, prefix, strlen(prefix)) != 0) {
+        if (!use_udp) {
+            send_all(connection->socket_fd, "REJECT\n");
+            close(connection->socket_fd);
+        }
+
         return -1;
     }
 
-    const char *received_name = request + sizeof(prefix) - 1;
+    const char *received_name = request + strlen(prefix);
 
     if (*received_name == '\0' ||
         strlen(received_name) >= name_capacity ||
         strchr(received_name, '|') != NULL) {
-        send_all(connection_socket, "REJECT\n");
-        close(connection_socket);
+
+        if (!use_udp) {
+            send_all(connection->socket_fd, "REJECT\n");
+            close(connection->socket_fd);
+        }
+
         return -1;
     }
 
@@ -194,73 +313,83 @@ int accept_challenge_request(
     char answer[32];
 
     if (fgets(answer, sizeof(answer), stdin) == NULL) {
-        send_all(connection_socket, "REJECT\n");
-        close(connection_socket);
         return -1;
     }
 
     answer[strcspn(answer, "\r\n")] = '\0';
 
     if (strcmp(answer, "yes") == 0) {
-        if (send_all(connection_socket, "ACCEPT\n") == -1) {
-            perror("Sending acceptance");
-            close(connection_socket);
-            return -1;
+
+        if (use_udp) {
+            if (send_udp_message(
+                    listening_socket,
+                    &challenger_address,
+                    "ACCEPT") == -1) {
+
+                return -1;
+            }
+
+            connection->socket_fd = listening_socket;
+            connection->peer = challenger_address;
+            connection->use_udp = 1;
+        } else {
+            if (send_all(connection->socket_fd, "ACCEPT\n") == -1) {
+                close(connection->socket_fd);
+                return -1;
+            }
+
+            connection->peer = challenger_address;
+            connection->use_udp = 0;
         }
 
-        printf("Challenge accepted. Connected to %s.\n", challenger_name);
+        printf("Challenge accepted. Connected to %s.\n",
+               challenger_name);
 
-        return connection_socket;
+        return 0;
     }
 
-    send_all(connection_socket, "REJECT\n");
-    close(connection_socket);
+    if (use_udp) {
+        send_udp_message(
+            listening_socket,
+            &challenger_address,
+            "REJECT"
+        );
+    } else {
+        send_all(connection->socket_fd, "REJECT\n");
+        close(connection->socket_fd);
+    }
 
     printf("Challenge rejected. Returning to discovery.\n");
     printf("> ");
     fflush(stdout);
 
     (void)player_name;
+
     return -1;
 }
 
+
 int challenge_player(
+    int socket_fd,
     const char ip_address[],
-    int tcp_port,
+    int port,
     const char player_name[],
     char opponent_name[],
-    size_t name_capacity)
+    size_t name_capacity,
+    int use_udp,
+    GameConnection *connection)
 {
-    int connection_socket;
     struct sockaddr_in opponent_address = {0};
 
-    connection_socket = socket(AF_INET, SOCK_STREAM, 0);
-
-    if (connection_socket == -1) {
-        perror("TCP socket");
-        return -1;
-    }
-
     opponent_address.sin_family = AF_INET;
-    opponent_address.sin_port = htons((unsigned short)tcp_port);
+    opponent_address.sin_port = htons((unsigned short)port);
 
     if (inet_pton(
             AF_INET,
             ip_address,
             &opponent_address.sin_addr) != 1) {
+
         fprintf(stderr, "Invalid opponent IP address.\n");
-        close(connection_socket);
-        return -1;
-    }
-
-    printf("Connecting to %s:%d...\n", ip_address, tcp_port);
-
-    if (connect(
-            connection_socket,
-            (struct sockaddr *)&opponent_address,
-            sizeof(opponent_address)) == -1) {
-        perror("TCP connect");
-        close(connection_socket);
         return -1;
     }
 
@@ -269,50 +398,136 @@ int challenge_player(
     int request_length = snprintf(
         request,
         sizeof(request),
-        "CHALLENGE|%s\n",
-        player_name
+        "CHALLENGE|%s%s",
+        player_name,
+        use_udp ? "" : "\n"
     );
 
     if (request_length < 0 ||
-        request_length >= (int)sizeof(request) ||
-        send_all(connection_socket, request) == -1) {
-        fprintf(stderr, "Could not send challenge request.\n");
-        close(connection_socket);
+        request_length >= (int)sizeof(request)) {
+
         return -1;
     }
 
-    char response[CHALLENGE_MESSAGE_LENGTH];
+    printf("Connecting to %s:%d...\n", ip_address, port);
 
-    if (receive_line(connection_socket, response, sizeof(response)) == -1) {
-        fprintf(stderr, "Opponent disconnected before responding.\n");
-        close(connection_socket);
-        return -1;
-    }
+    if (use_udp) {
 
-    if (strcmp(response, "ACCEPT") != 0) {
-        printf("%s rejected the challenge.\n", ip_address);
-        close(connection_socket);
-        return -1;
+        if (send_udp_message(
+                socket_fd,
+                &opponent_address,
+                request) == -1) {
+
+            perror("UDP challenge");
+            return -1;
+        }
+
+        char response[32];
+        struct sockaddr_in sender;
+
+        if (receive_udp_message(
+                socket_fd,
+                response,
+                sizeof(response),
+                &sender) == -1) {
+
+            fprintf(stderr, "Opponent disconnected before responding.\n");
+            return -1;
+        }
+
+        if (sender.sin_addr.s_addr != opponent_address.sin_addr.s_addr ||
+            sender.sin_port != opponent_address.sin_port) {
+
+            return -1;
+        }
+
+        if (strcmp(response, "ACCEPT") != 0) {
+            printf("%s rejected the challenge.\n", ip_address);
+            return -1;
+        }
+
+        connection->socket_fd = socket_fd;
+        connection->peer = opponent_address;
+        connection->use_udp = 1;
+
+    } else {
+
+        int connection_socket = socket(AF_INET, SOCK_STREAM, 0);
+
+        if (connection_socket == -1) {
+            perror("TCP socket");
+            return -1;
+        }
+
+        if (connect(
+                connection_socket,
+                (struct sockaddr *)&opponent_address,
+                sizeof(opponent_address)) == -1) {
+
+            perror("TCP connect");
+            close(connection_socket);
+            return -1;
+        }
+
+        if (send_all(connection_socket, request) == -1) {
+            close(connection_socket);
+            return -1;
+        }
+
+        char response[CHALLENGE_MESSAGE_LENGTH];
+
+        if (receive_line(
+                connection_socket,
+                response,
+                sizeof(response)) == -1) {
+
+            fprintf(stderr,
+                    "Opponent disconnected before responding.\n");
+
+            close(connection_socket);
+            return -1;
+        }
+
+        if (strcmp(response, "ACCEPT") != 0) {
+            printf("%s rejected the challenge.\n", ip_address);
+            close(connection_socket);
+            return -1;
+        }
+
+        connection->socket_fd = connection_socket;
+        connection->peer = opponent_address;
+        connection->use_udp = 0;
     }
 
     if (strlen(ip_address) >= name_capacity) {
-        close(connection_socket);
         return -1;
     }
 
     strcpy(opponent_name, ip_address);
 
-    printf("Challenge accepted! TCP connection established.\n");
+    printf("Challenge accepted! Game connection established.\n");
 
-    return connection_socket;
+    return 0;
 }
 
-int play_mastermind_session(int connection_socket, int is_codebreaker) {
+
+int play_mastermind_session(
+    GameConnection *connection,
+    int is_codebreaker)
+{
     char message[128];
 
+    char guesses[MAX_ATTEMPTS][CODE_LENGTH + 1] = {{0}};
+    char feedbacks[MAX_ATTEMPTS][CODE_LENGTH + 1] = {{0}};
+
     if (is_codebreaker) {
-        if (receive_line(connection_socket, message, sizeof(message)) == -1 ||
+
+        if (game_receive(
+                connection,
+                message,
+                sizeof(message)) < 0 ||
             strcmp(message, "READY") != 0) {
+
             fprintf(stderr, "Failed to start the game.\n");
             return -1;
         }
@@ -323,8 +538,10 @@ int play_mastermind_session(int connection_socket, int is_codebreaker) {
                "o = correct digit, wrong position, "
                "- = digit absent.\n\n");
 
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            char feedback[CODE_LENGTH + 1];
+        for (int attempt = 0;
+             attempt < MAX_ATTEMPTS;
+             attempt++) {
+
             char state[16];
             char input[128];
 
@@ -345,34 +562,80 @@ int play_mastermind_session(int connection_socket, int is_codebreaker) {
                 continue;
             }
 
-            snprintf(message, sizeof(message), "GUESS|%.*s\n", CODE_LENGTH, input);
+            strcpy(guesses[attempt], input);
 
-            if (send_all(connection_socket, message) == -1 ||
-                receive_line(connection_socket, message, sizeof(message)) == -1) {
+            snprintf(
+                message,
+                sizeof(message),
+                "GUESS|%s",
+                guesses[attempt]
+            );
+
+            if (game_send(connection, message) == -1 ||
+                game_receive(connection, message, sizeof(message)) < 0) {
+
                 fprintf(stderr, "Connection lost during the game.\n");
                 return -1;
             }
 
-            if (sscanf(message, "FEEDBACK|%5[^|]|%15s",
-                       feedback, state) != 2 ||
-                strlen(feedback) != CODE_LENGTH) {
+            if (sscanf(
+                    message,
+                    "FEEDBACK|%5[^|]|%15s",
+                    feedbacks[attempt],
+                    state) != 2 ||
+                strlen(feedbacks[attempt]) != CODE_LENGTH) {
+
                 fprintf(stderr, "Invalid response from opponent.\n");
                 return -1;
             }
 
-            printf("Feedback: %s\n", feedback);
+            printf("Feedback: %s\n", feedbacks[attempt]);
+
+            if (strcmp(state, "LOSE") == 0) {
+
+                if (game_receive(
+                        connection,
+                        message,
+                        sizeof(message)) < 0 ||
+                    sscanf(message, "SECRET|%5s", input) != 1 ||
+                    !is_valid_guess(input)) {
+
+                    fprintf(stderr,
+                            "Could not receive the secret code.\n");
+                    return -1;
+                }
+
+                display_game_board(
+                    guesses,
+                    feedbacks,
+                    attempt + 1,
+                    1,
+                    input
+                );
+
+                printf(
+                    "No attempts left. The secret code was %s.\n",
+                    input
+                );
+
+                break;
+            }
+
+            display_game_board(
+                guesses,
+                feedbacks,
+                attempt + 1,
+                strcmp(state, "WIN") == 0,
+                guesses[attempt]
+            );
 
             if (strcmp(state, "WIN") == 0) {
                 printf("Congratulations! You cracked the code!\n");
                 break;
             }
-
-            if (strcmp(state, "LOSE") == 0) {
-                printf("No attempts left. You did not crack the code.\n");
-                break;
-            }
         }
-    } else {
+
+        } else {
         char secret_code[CODE_LENGTH + 1];
         char input[128];
 
@@ -395,7 +658,7 @@ int play_mastermind_session(int connection_socket, int is_codebreaker) {
 
         strcpy(secret_code, input);
 
-        if (send_all(connection_socket, "READY\n") == -1) {
+        if (game_send(connection, "READY") == -1) {
             return -1;
         }
 
@@ -405,22 +668,59 @@ int play_mastermind_session(int connection_socket, int is_codebreaker) {
             char guess[CODE_LENGTH + 1];
             char feedback[CODE_LENGTH + 1];
             char state[16];
-            char extra;
 
-            if (receive_line(connection_socket, message, sizeof(message)) == -1) {
+            if (game_receive(connection, message, sizeof(message)) < 0) {
                 fprintf(stderr, "Connection lost during the game.\n");
                 return -1;
             }
 
-            if (sscanf(message, "GUESS|%5[0-9]%c", guess, &extra) != 1 ||
+            if (sscanf(message, "GUESS|%5[0-9]", guess) != 1 ||
                 !is_valid_guess(guess)) {
                 fprintf(stderr, "Invalid guess received.\n");
                 return -1;
             }
 
-            calculate_feedback(secret_code, guess, feedback);
+            printf("\nOpponent guessed: %s\n", guess);
 
-            if (strcmp(guess, secret_code) == 0) {
+            /* Feena enters the feedback manually. */
+            while (1) {
+                printf("Enter feedback (x, o, -): ");
+                fflush(stdout);
+
+                if (fgets(feedback, sizeof(feedback), stdin) == NULL) {
+                    return -1;
+                }
+
+                feedback[strcspn(feedback, "\r\n")] = '\0';
+
+                if (strlen(feedback) != CODE_LENGTH) {
+                    printf("Feedback must contain exactly %d characters.\n",
+                           CODE_LENGTH);
+                    continue;
+                }
+
+                int valid = 1;
+
+                for (int i = 0; i < CODE_LENGTH; i++) {
+                    if (feedback[i] != 'x' &&
+                        feedback[i] != 'o' &&
+                        feedback[i] != '-') {
+                        valid = 0;
+                        break;
+                    }
+                }
+
+                if (valid) {
+                    break;
+                }
+
+                printf("Use only x, o, and -.\n");
+            }
+
+            strcpy(guesses[attempt], guess);
+            strcpy(feedbacks[attempt], feedback);
+
+            if (strcmp(feedback, "xxxxx") == 0) {
                 strcpy(state, "WIN");
             } else if (attempt == MAX_ATTEMPTS - 1) {
                 strcpy(state, "LOSE");
@@ -428,29 +728,44 @@ int play_mastermind_session(int connection_socket, int is_codebreaker) {
                 strcpy(state, "CONTINUE");
             }
 
-            printf("Opponent guessed %s. Feedback: %s\n", guess, feedback);
-
             snprintf(message, sizeof(message),
-                     "FEEDBACK|%s|%s\n", feedback, state);
+                     "FEEDBACK|%s|%s", feedback, state);
 
-            if (send_all(connection_socket, message) == -1) {
+            if (game_send(connection, message) == -1) {
                 fprintf(stderr, "Failed to send feedback.\n");
                 return -1;
             }
+
+            if (strcmp(state, "LOSE") == 0) {
+                snprintf(message, sizeof(message),
+                         "SECRET|%s", secret_code);
+
+                if (game_send(connection, message) == -1) {
+                    return -1;
+                }
+
+                display_game_board(
+                    guesses, feedbacks, attempt + 1, 1, secret_code
+                );
+
+                printf("Your opponent ran out of attempts. "
+                       "Secret code: %s\n", secret_code);
+                break;
+            }
+
+            display_game_board(
+                guesses,
+                feedbacks,
+                attempt + 1,
+                strcmp(state, "WIN") == 0,
+                secret_code
+            );
 
             if (strcmp(state, "WIN") == 0) {
                 printf("Your opponent cracked the code!\n");
                 break;
             }
-
-            if (strcmp(state, "LOSE") == 0) {
-                printf("Your opponent ran out of attempts. "
-                       "Secret code: %s\n", secret_code);
-                break;
-            }
         }
     }
-
-    printf("Game session ended.\n");
     return 0;
 }
