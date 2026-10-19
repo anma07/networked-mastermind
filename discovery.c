@@ -1,6 +1,7 @@
 #include "discovery.h"
 #include "mastermind.h"
 #include "tcp.h"
+#include "logg.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -196,7 +197,7 @@ int run_discovery(
                 return 1;
             }
 
-            sendto(
+            ssize_t bytes_sent = sendto(
                 discovery_socket,
                 outgoing_packet,
                 (size_t)packet_length,
@@ -204,6 +205,12 @@ int run_discovery(
                 (struct sockaddr *)&broadcast_address,
                 sizeof(broadcast_address)
             );
+
+            if (bytes_sent == -1) {
+                perror("Discovery sendto");
+            } else {
+                logger_event("SEND", outgoing_packet);
+            }
 
             last_broadcast_time = current_time;
         }
@@ -238,9 +245,6 @@ int run_discovery(
             break;
         }
 
-        /*
-         * Discovery packets.
-         */
         if (monitored_descriptors[0].revents & POLLIN) {
 
             char incoming_packet[PACKET_SIZE];
@@ -263,6 +267,7 @@ int run_discovery(
             }
 
             incoming_packet[bytes_received] = '\0';
+            logger_event("RECEIVE", incoming_packet);
 
             char packet_magic[16];
             char transport[8];
@@ -309,9 +314,6 @@ int run_discovery(
                 continue;
             }
 
-            /*
-             * Don't display ourselves.
-             */
             if (strcmp(received_name, player_name) == 0 &&
                 received_port == port &&
                 received_cost_cutting == cost_cutting) {
@@ -364,9 +366,6 @@ int run_discovery(
             );
         }
 
-        /*
-         * User commands.
-         */
         if (monitored_descriptors[1].revents & POLLIN) {
 
             char command[128];
@@ -425,10 +424,6 @@ int run_discovery(
                     continue;
                 }
 
-                /*
-                 * Don't allow mixing normal TCP and
-                 * cost-cutting UDP games.
-                 */
                 if (players[player_index].cost_cutting !=
                     cost_cutting) {
 
@@ -485,9 +480,6 @@ int run_discovery(
             fflush(stdout);
         }
 
-        /*
-         * Incoming game challenge.
-         */
         if (monitored_descriptors[2].revents & POLLIN) {
 
             char challenger_name[PLAYER_NAME_LENGTH];
@@ -522,10 +514,6 @@ int run_discovery(
             }
         }
 
-        /*
-         * Remove players that haven't sent a
-         * discovery packet recently.
-         */
         current_time = time(NULL);
 
         for (int i = 0; i < number_of_players;) {

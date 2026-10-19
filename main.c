@@ -1,6 +1,7 @@
 #include "discovery.h"
 #include "mastermind.h"
 #include "tcp.h"
+#include "logg.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,20 +10,21 @@
 
 int main(int argc, char *argv[]) {
     int cost_cutting = 0;
+    int logging_enabled = 0;
 
-    if (argc == 2 &&
-        strcmp(argv[1], "--cost-cutting") == 0) {
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--cost-cutting") == 0) {
+            cost_cutting = 1;
+        } else if (strcmp(argv[i], "--log") == 0) {
+            logging_enabled = 1;
+        } else {
+            fprintf(stderr,
+                "Usage: %s [--cost-cutting] [--log]\n", argv[0]);
+            return 1;
+        }
+    }
 
-        cost_cutting = 1;
-
-    } else if (argc > 1) {
-
-        fprintf(
-            stderr,
-            "Usage: %s [--cost-cutting]\n",
-            argv[0]
-        );
-
+    if (logger_init(logging_enabled) == -1) {
         return 1;
     }
 
@@ -113,5 +115,6 @@ int main(int argc, char *argv[]) {
 
     close(game_socket);
 
+    logger_close();
     return result;
 }
