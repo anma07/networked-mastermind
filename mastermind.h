@@ -9,19 +9,13 @@ void generate_secret_code(char secret_code[]);
 
 int is_valid_guess(const char guess[]);
 
-void calculate_feedback(
-    const char secret_code[],
-    const char player_guess[],
-    char feedback[]
-);
+void calculate_feedback(const char secret_code[], const char player_guess[],
+                        char feedback[]);
 
-void display_game_board(
-    const char guesses[][CODE_LENGTH + 1],
-    const char feedbacks[][CODE_LENGTH + 1],
-    int number_of_attempts,
-    int show_secret_code,
-    const char secret_code[]
-);
+void display_game_board(const char guesses[][CODE_LENGTH + 1],
+                        const char feedbacks[][CODE_LENGTH + 1],
+                        int number_of_attempts, int show_secret_code,
+                        const char secret_code[]);
 
 int play_mastermind(void);
 

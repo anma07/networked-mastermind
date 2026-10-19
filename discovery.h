@@ -9,19 +9,15 @@
 #define IP_ADDRESS_LENGTH 16
 
 typedef struct {
-    int id;
-    char name[PLAYER_NAME_LENGTH];
-    char ip_address[IP_ADDRESS_LENGTH];
-    int port;
-    int cost_cutting;
-    long last_seen;
+  int id;
+  char name[PLAYER_NAME_LENGTH];
+  char ip_address[IP_ADDRESS_LENGTH];
+  int port;
+  int cost_cutting;
+  long last_seen;
 } Player;
 
-int run_discovery(
-    const char player_name[],
-    int port,
-    int game_socket,
-    int cost_cutting
-);
+int run_discovery(const char player_name[], int port, int game_socket,
+                  int cost_cutting);
 
 #endif
