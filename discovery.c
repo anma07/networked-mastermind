@@ -2,6 +2,7 @@
 #include "logg.h"
 #include "mastermind.h"
 #include "tcp.h"
+#include "game.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -323,7 +324,8 @@ int run_discovery(const char player_name[], int port, int game_socket,
 
           printf("Challenge accepted from %s.\n", opponent_name);
 
-          play_mastermind_session(&connection, 1);
+          /* The challenger is the code-maker; the acceptor guesses. */
+          play_mastermind_session(&connection, 0);
 
           if (!cost_cutting) {
             close(connection.socket_fd);
@@ -356,7 +358,8 @@ int run_discovery(const char player_name[], int port, int game_socket,
 
         printf("Challenge accepted from %s.\n", challenger_name);
 
-        play_mastermind_session(&connection, 0);
+        /* The player accepting the challenge is the codebreaker. */
+        play_mastermind_session(&connection, 1);
 
         if (!cost_cutting) {
           close(connection.socket_fd);

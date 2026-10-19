@@ -1,6 +1,6 @@
 #include "tcp.h"
 #include "game.h"
-#include "logg.c"
+#include "logg.h"
 #include "mastermind.h"
 
 #include <arpa/inet.h>

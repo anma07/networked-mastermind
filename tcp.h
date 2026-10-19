@@ -19,6 +19,5 @@ int challenge_player(int socket_fd, const char ip_address[], int port,
                      size_t name_capacity, int use_udp,
                      GameConnection *connection);
 
-int play_mastermind_session(GameConnection *connection, int is_codebreaker);
 
 #endif

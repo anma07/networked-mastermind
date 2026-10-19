@@ -10,13 +10,13 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-int play_mastermind_session(GameConnection *connection, int is_codebreaker) {
+int play_mastermind_session(GameConnection *connection, GameRole role) {
   char message[128];
 
   char guesses[MAX_ATTEMPTS][CODE_LENGTH + 1] = {{0}};
   char feedbacks[MAX_ATTEMPTS][CODE_LENGTH + 1] = {{0}};
 
-  if (is_codebreaker) {
+  if (role == ROLE_CODEBREAKER) {
 
     if (game_receive(connection, message, sizeof(message)) < 0 ||
         strcmp(message, "READY") != 0) {
@@ -102,7 +102,8 @@ int play_mastermind_session(GameConnection *connection, int is_codebreaker) {
     char secret_code[CODE_LENGTH + 1];
     char input[128];
 
-    printf("\nMASTERMIND: Choose a secret code for your opponent.\n");
+    printf("\nMASTERMIND: You accepted the challenge, so you are the code-maker.\n");
+    printf("Choose a secret code for your opponent.\n");
 
     do {
       printf("Enter exactly %d digits (0-9): ", CODE_LENGTH);
@@ -125,7 +126,9 @@ int play_mastermind_session(GameConnection *connection, int is_codebreaker) {
       return -1;
     }
 
-    printf("Secret code set. Waiting for guesses...\n");
+    printf("Secret code set. Your role is MASTERMIND (code-maker).\n");
+    printf("Your secret code: %s\n", secret_code);
+    printf("Waiting for guesses...\n");
 
     for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       char guess[CODE_LENGTH + 1];

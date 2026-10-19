@@ -6,6 +6,11 @@
 
 #include "tcp.h"
 
-int play_mastermind_session(GameConnection *connection, int is_codebreaker);
+typedef enum {
+  ROLE_MASTERMIND = 0,
+  ROLE_CODEBREAKER = 1
+} GameRole;
+
+int play_mastermind_session(GameConnection *connection, GameRole role);
 
 #endif
