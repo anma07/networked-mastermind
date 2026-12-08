@@ -3,12 +3,16 @@ CFLAGS = -std=c23 -D_POSIX_C_SOURCE=200809L -D_XOPEN_SOURCE=700 \
          -Wall -Wextra -Werror -Wno-unused-parameter -g
 LDLIBS =
 
+TARGET = mastermind
 SRCS = $(wildcard *.c)
+HEADERS = $(wildcard *.h)
 
-mastermind: $(SRCS)
-	$(CC) $(CFLAGS) -o mastermind $(SRCS) $(LDLIBS)
+all: $(TARGET)
+
+$(TARGET): $(SRCS) $(HEADERS)
+	$(CC) $(CFLAGS) -o $@ $(SRCS) $(LDLIBS)
 
 clean:
-	rm -f mastermind
+	rm -f $(TARGET)
 
-.PHONY: clean
+.PHONY: all clean

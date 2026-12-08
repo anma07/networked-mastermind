@@ -1,0 +1,27 @@
+# Executable
+/mastermind
+
+# Compilation artifacts
+*.o
+*.out
+*.a
+*.so
+
+# Runtime logs
+*.log
+log.txt
+
+# Debugging artifacts
+core
+core.*
+*.dSYM/
+
+# Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS-generated files
+.DS_Store
